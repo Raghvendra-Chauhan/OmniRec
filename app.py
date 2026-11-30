@@ -1,30 +1,485 @@
-
 import streamlit as st
+import csv
+import html
+from pathlib import Path
+
+# OmniRec: free, interactive frontend prototype.
+# Existing MovieLens recommendation CSV is used when available.
+# UI-only interactions are session-based until MongoDB persistence is integrated.
 
 st.set_page_config(
-    page_title="OmniRec | Personalized Recommendations",
-    page_icon="🎯",
-    layout="wide"
+    page_title="OmniRec | Discover",
+    page_icon="🎬",
+    layout="wide",
+    initial_sidebar_state="collapsed",
 )
 
-st.title("🎯 OmniRec")
-st.subheader(
-    "An Intelligent Personalized Multi-Domain "
-    "Recommendation System"
-)
+BASE_DIR = Path(__file__).resolve().parent
+DATA_FILE = BASE_DIR / "data" / "processed" / "omnirec_multiuser_recommendations.csv"
 
+DEMO_ITEMS = [
+    {"movieId":"demo-01","title":"The Conjuring","genres":"Horror|Mystery|Thriller","hybrid_score":0.94,"kind":"Movie","year":"2013","emoji":"👻","description":"A supernatural horror story about a family facing an unexplained presence."},
+    {"movieId":"demo-02","title":"Stree","genres":"Comedy|Horror","hybrid_score":0.92,"kind":"Movie","year":"2018","emoji":"🌙","description":"A small town mystery blending folklore, comedy and supernatural suspense."},
+    {"movieId":"demo-03","title":"Bhool Bhulaiyaa","genres":"Comedy|Horror|Mystery","hybrid_score":0.90,"kind":"Movie","year":"2007","emoji":"🏚️","description":"A mysterious presence turns an ancestral mansion into a puzzle."},
+    {"movieId":"demo-04","title":"A Quiet Place","genres":"Horror|Drama|Thriller","hybrid_score":0.88,"kind":"Movie","year":"2018","emoji":"🤫","description":"A family struggles to survive in a world where sound can be deadly."},
+    {"movieId":"demo-05","title":"Get Out","genres":"Horror|Mystery|Thriller","hybrid_score":0.86,"kind":"Movie","year":"2017","emoji":"🌀","description":"A weekend visit becomes a tense psychological mystery."},
+    {"movieId":"demo-06","title":"Wednesday","genres":"Comedy|Fantasy|Mystery","hybrid_score":0.84,"kind":"Series","year":"2022","emoji":"🖤","description":"A darkly comic mystery at an unusual school."},
+    {"movieId":"demo-07","title":"Train to Busan","genres":"Action|Horror|Thriller","hybrid_score":0.82,"kind":"Movie","year":"2016","emoji":"🚆","description":"Passengers fight to survive during an outbreak on a train."},
+    {"movieId":"demo-08","title":"The Haunting of Hill House","genres":"Drama|Horror|Mystery","hybrid_score":0.80,"kind":"Series","year":"2018","emoji":"🕯️","description":"A family confronts the memories of a haunted home."},
+    {"movieId":"demo-09","title":"Demon Slayer","genres":"Action|Fantasy|Anime","hybrid_score":0.79,"kind":"Anime","year":"2019","emoji":"⚔️","description":"An anime adventure about courage, family and demons."},
+    {"movieId":"demo-10","title":"Coraline","genres":"Animation|Fantasy|Horror","hybrid_score":0.77,"kind":"Movie","year":"2009","emoji":"🗝️","description":"A curious girl discovers a parallel world with a sinister secret."},
+    {"movieId":"demo-11","title":"The Silent Patient","genres":"Book|Mystery|Thriller","hybrid_score":0.75,"kind":"Book","year":"2019","emoji":"📖","description":"A psychological mystery centred on a woman who has stopped speaking."},
+    {"movieId":"demo-12","title":"Stranger Things","genres":"Drama|Fantasy|Horror|Sci-Fi","hybrid_score":0.73,"kind":"Series","year":"2016","emoji":"🚲","description":"Friends uncover strange events in their small town."},
+]
+
+def load_items():
+    rows = []
+    if DATA_FILE.exists():
+        try:
+            with open(DATA_FILE, "r", encoding="utf-8-sig", newline="") as f:
+                rows = list(csv.DictReader(f))
+        except Exception:
+            rows = []
+    items = []
+    seen = set()
+    for row in rows:
+        title = str(row.get("title", "")).strip()
+        if not title or title in seen:
+            continue
+        seen.add(title)
+        try:
+            score = float(row.get("hybrid_score", 0) or 0)
+        except (ValueError, TypeError):
+            score = 0.0
+        items.append({
+            "movieId": str(row.get("movieId", title)),
+            "title": title,
+            "genres": str(row.get("genres", "")).replace("·", "|"),
+            "hybrid_score": score,
+            "kind": "Movie",
+            "year": "",
+            "emoji": "🎬",
+            "description": "Recommendation from the current MovieLens hybrid-model export.",
+            "source": "MovieLens model export",
+        })
+    # Extra entries are illustrative UI examples for the future domains.
+    extras = [dict(x, source="Illustrative demo content — not a live model result") for x in DEMO_ITEMS if x["kind"] != "Movie"]
+    if items:
+        return items[:40] + extras
+    return [dict(x, source="Illustrative demo content — not a live model result") for x in DEMO_ITEMS]
+
+ITEMS = load_items()
+
+for key, default in {
+    "liked": set(), "disliked": set(), "watchlist": set(),
+    "ratings": {}, "playlists": {"Weekend picks": []},
+    "page": "Home", "search_query": "",
+}.items():
+    if key not in st.session_state:
+        st.session_state[key] = default
+
+def safe(value):
+    return html.escape(str(value))
+
+def genres(item):
+    return [x.strip() for x in str(item.get("genres", "")).replace("·", "|").split("|") if x.strip()]
+
+def score(item):
+    try:
+        return float(item.get("hybrid_score", 0) or 0)
+    except (ValueError, TypeError):
+        return 0.0
+
+def section(title, subtitle=""):
+    st.markdown(f'<div class="section-title">{safe(title)}</div>', unsafe_allow_html=True)
+    if subtitle:
+        st.markdown(f'<div class="section-sub">{safe(subtitle)}</div>', unsafe_allow_html=True)
+
+def content_card(item, index, context="grid"):
+    title = item["title"]
+    key = f"{context}_{index}_{abs(hash(title)) % 100000}"
+    liked = title in st.session_state.liked
+    saved = title in st.session_state.watchlist
+    with st.container(border=True):
+        st.markdown(
+            f'<div class="poster"><span>{safe(item.get("emoji", "🎬"))}</span></div>',
+            unsafe_allow_html=True
+        )
+        st.markdown(f'<div class="card-title">{safe(title)}</div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="muted">{safe(item.get("kind", "Movie"))}'
+            f'{" · " + safe(item.get("year", "")) if item.get("year") else ""}</div>',
+            unsafe_allow_html=True
+        )
+        st.caption(" · ".join(genres(item)[:3]) or "Discover")
+        if item.get("source", "").startswith("Illustrative"):
+            st.caption("Demo catalogue item")
+        else:
+            st.markdown(f'<div class="match">✦ Model score: {score(item):.3f}</div>', unsafe_allow_html=True)
+
+        left, right = st.columns(2)
+        with left:
+            if st.button("♥ Liked" if liked else "♡ Like", key=f"like_{key}", use_container_width=True):
+                if liked:
+                    st.session_state.liked.discard(title)
+                else:
+                    st.session_state.liked.add(title)
+                    st.session_state.disliked.discard(title)
+                st.rerun()
+        with right:
+            if st.button("✓ Saved" if saved else "+ Save", key=f"save_{key}", use_container_width=True):
+                if saved:
+                    st.session_state.watchlist.discard(title)
+                else:
+                    st.session_state.watchlist.add(title)
+                st.rerun()
+
+        with st.expander("Quick view & actions"):
+            st.write(item.get("description", "Details will be added with the content catalogue."))
+            st.caption("Genres: " + (", ".join(genres(item)) or "Not specified"))
+            current_rating = st.session_state.ratings.get(title, 3)
+            rating = st.select_slider(
+                "Your rating", options=[1, 2, 3, 4, 5],
+                value=current_rating, key=f"rating_{key}"
+            )
+            if st.button("Save rating", key=f"save_rating_{key}"):
+                st.session_state.ratings[title] = rating
+                st.success(f"Rating saved for this session: {rating}/5")
+
+            playlist_names = list(st.session_state.playlists.keys())
+            chosen_playlist = st.selectbox("Add to playlist", playlist_names, key=f"choose_playlist_{key}")
+            if st.button("Add to playlist", key=f"add_playlist_{key}"):
+                if title not in st.session_state.playlists[chosen_playlist]:
+                    st.session_state.playlists[chosen_playlist].append(title)
+                st.success(f"Added to {chosen_playlist}")
+
+            c1, c2 = st.columns(2)
+            with c1:
+                if st.button("More like this", key=f"similar_{key}"):
+                    first_genre = genres(item)[0] if genres(item) else "All genres"
+                    st.session_state["genre_filter"] = first_genre
+                    st.query_params["nav"] = "Discover"
+                    st.rerun()
+            with c2:
+                if st.button("Dislike", key=f"dislike_{key}"):
+                    st.session_state.disliked.add(title)
+                    st.session_state.liked.discard(title)
+                    st.rerun()
+            st.caption("Playback links will be added only for verified, free or authorized sources.")
+
+# ---------------- CSS ----------------
 st.markdown("""
-Welcome to OmniRec!
+<style>
+.stApp {
+    background: radial-gradient(ellipse at 78% -8%, rgba(83,92,190,.25), transparent 38%), #090d18;
+    color: #f3f6fc;
+}
+.block-container { max-width: 1480px; padding: 1.5rem 2.2rem 3rem; }
+/* Seamless dark application chrome: remove the bright Streamlit top strip */
+[data-testid="stHeader"], header[data-testid="stHeader"] {
+    background: transparent !important;
+    height: 0 !important;
+    min-height: 0 !important;
+}
+[data-testid="stToolbar"], [data-testid="stDecoration"],
+[data-testid="stStatusWidget"], #MainMenu, footer {
+    visibility: hidden !important;
+    height: 0 !important;
+}
+.stAppViewBlockContainer {
+    padding-top: 1.1rem !important;
+}
+/* Sidebar is replaced by a horizontal glass navigation bar */
+[data-testid="stSidebar"], [data-testid="collapsedControl"] {
+    display: none !important;
+}
+.topbar-shell {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    background: rgba(18, 28, 48, .72);
+    border: 1px solid rgba(160, 176, 220, .19);
+    border-radius: 20px;
+    padding: 13px 18px 10px;
+    margin: 2px 0 28px;
+    box-shadow: 0 12px 34px rgba(0,0,0,.20);
+    backdrop-filter: blur(18px);
+}
+.brand-name {
+    color: #f5f7ff;
+    font-size: 23px;
+    line-height: 1.15;
+    font-weight: 850;
+    letter-spacing: -.045em;
+}
+.brand-caption {
+    color: #8998b5;
+    font-size: 8px;
+    font-weight: 800;
+    letter-spacing: .19em;
+    margin-top: 5px;
+}
+.nav-label {
+    color: #8493ad;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: .14em;
+    margin: 0 0 6px 2px;
+}
+.topbar-nav {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: clamp(14px, 2vw, 30px);
+    white-space: nowrap;
+}
+.topbar-nav a {
+    position: relative;
+    display: inline-block;
+    color: #aebbd0 !important;
+    text-decoration: none !important;
+    font-size: 13px;
+    font-weight: 650;
+    letter-spacing: -.01em;
+    padding: 10px 1px 12px;
+    transition: color .18s ease, transform .18s ease;
+}
+.topbar-nav a:hover {
+    color: #ffffff !important;
+    transform: translateY(-1px);
+}
+.topbar-nav a.active {
+    color: #ffffff !important;
+}
+.topbar-nav a.active::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 3px;
+    height: 2px;
+    border-radius: 4px;
+    background: linear-gradient(90deg, #8fa2ff, #76d7e8);
+    box-shadow: 0 0 12px rgba(133,157,255,.55);
+}
+.topbar-stats {
+    color: #aab7ce;
+    text-align: right;
+    font-size: 10px;
+    line-height: 1.9;
+    white-space: nowrap;
+}
+.topbar-stats strong {
+    color: #edf1ff;
+    font-weight: 800;
+}
+h1,h2,h3 { color: #f5f7fc; letter-spacing: -.035em; }
+p, label { color: #b7c2d4; }
+.hero {
+    border: 1px solid rgba(165,177,255,.18); border-radius: 24px;
+    padding: 38px 40px; min-height: 245px; margin-bottom: 25px;
+    background: linear-gradient(110deg,rgba(28,43,76,.98),rgba(53,53,111,.88) 58%,rgba(35,70,102,.85));
+}
+.kicker { color: #c2ccff; font-size: 10px; font-weight: 800; letter-spacing: .18em; }
+.hero h1 { font-size: clamp(2.1rem,4vw,3.7rem); line-height: 1.04; margin: 12px 0; }
+.hero p { color: #d7e0f2; max-width: 680px; font-size: 15px; }
+.pill { display:inline-block; border:1px solid rgba(150,166,255,.25); background:rgba(111,132,255,.12); color:#d1d9ff; border-radius:30px; padding:5px 10px; font-size:10px; font-weight:750; margin:3px 5px 0 0; }
+.section-title { color:#f5f7fc; font-size:22px; font-weight:800; margin:24px 0 4px; }
+.section-sub { color:#93a1b7; font-size:12px; margin-bottom:14px; }
+.poster { height:145px; border-radius:13px; display:flex; align-items:center; justify-content:center; font-size:53px; margin-bottom:12px; background:linear-gradient(145deg,#263b62,#171e35 65%,#3b285c); border:1px solid rgba(255,255,255,.1); }
+.card-title { color:#f5f7fc; font-size:15px; font-weight:800; min-height:38px; line-height:1.3; }
+.muted { color:#9aa8bd; font-size:11px; }
+.match { color:#b9c5ff; font-size:12px; font-weight:800; }
+div[data-testid="stButton"] button { border-radius:10px; background:#172238; border:1px solid rgba(148,163,184,.22); color:#f0f4ff; font-weight:650; transition:all .16s ease; }
+div[data-testid="stButton"] button:hover { background:#26395e; border-color:#8296ff; color:white; transform:translateY(-1px); }
+div[data-testid="stTextInput"] input, div[data-testid="stSelectbox"] div[data-baseweb="select"] > div { background:#121c2d; color:#f5f7fb; border-color:#2b3850; border-radius:10px; }
+div[data-testid="stMetric"] { background:#121b2b; border:1px solid rgba(148,163,184,.16); border-radius:14px; padding:14px; }
+[data-testid="stMetricLabel"] { color:#9aa8bd !important; }
+[data-testid="stMetricValue"] { color:#f5f7fc !important; }
+div[data-testid="stExpander"] { background:#101a2a; border:1px solid rgba(148,163,184,.16); border-radius:12px; }
+hr { border-color:rgba(148,163,184,.16); }
+footer { visibility:hidden !important; }
+@media (max-width: 1050px) {
+    .topbar-shell { flex-wrap: wrap; gap: 12px; }
+    .topbar-nav { justify-content: flex-start; flex-wrap: wrap; gap: 12px 20px; }
+    .topbar-stats { display: none; }
+}
+</style>
+""", unsafe_allow_html=True)
 
-Discover personalized recommendations across:
+# ---------------- Minimal text navigation ----------------
+pages = ["Home", "Discover", "Watchlist", "Playlists", "My Activity"]
+page = st.query_params.get("nav", st.session_state.get("page", "Home"))
+if page not in pages:
+    page = "Home"
+st.session_state.page = page
 
-- 🎬 Movies
-- 📚 Books
-- 🎵 Music
-- 🛍️ Products
-""")
+nav_html = "".join(
+    f'<a class="{"active" if name == page else ""}" href="?nav={name.replace(" ", "%20")}" target="_self">{name}</a>'
+    for name in pages
+)
+st.markdown(
+    f"""
+    <div class="topbar-shell">
+      <div class="brand-block">
+        <div class="brand-name">✦ OmniRec</div>
+        <div class="brand-caption">PERSONALIZED DISCOVERY</div>
+      </div>
+      <nav class="topbar-nav">{nav_html}</nav>
+      <div class="topbar-stats">
+        <strong>♥ {len(st.session_state.liked)}</strong> liked<br>
+        <strong>▣ {len(st.session_state.watchlist)}</strong> saved&nbsp; · &nbsp;
+        <strong>★ {len(st.session_state.ratings)}</strong> rated
+      </div>
+    </div>
+    """,
+    unsafe_allow_html=True
+)
 
-st.info(
-    "Our recommendation engine is being initialized. "
-    "Explore the platform as we build its modules."
+available_items = [x for x in ITEMS if x["title"] not in st.session_state.disliked]
+
+# ---------------- Home ----------------
+if page == "Home":
+    st.markdown("""
+    <div class="hero">
+      <div class="kicker">YOUR WORLD · YOUR TASTE</div>
+      <h1>Find your next<br>favourite thing.</h1>
+      <p>Movies, series, anime, books and more. Explore a world of content shaped around your interests.</p>
+      <span class="pill">PERSONALIZED DISCOVERY</span>
+      <span class="pill">MULTI-DOMAIN</span>
+      <span class="pill">HYBRID ML</span>
+    </div>
+    """, unsafe_allow_html=True)
+
+    a, b, c, d = st.columns(4)
+    a.metric("Catalogue items", len(ITEMS))
+    b.metric("Saved", len(st.session_state.watchlist))
+    c.metric("Liked", len(st.session_state.liked))
+    d.metric("Rated", len(st.session_state.ratings))
+
+    section("Picked for your discovery", "Recommendations and sample catalogue items for the interactive prototype.")
+    cols = st.columns(4)
+    for i, item in enumerate(available_items[:8]):
+        with cols[i % 4]:
+            content_card(item, i, "home")
+
+    section("Explore by category")
+    category_cols = st.columns(5)
+    for col, (emoji, label) in zip(category_cols, [
+        ("🎬", "Movies"), ("📺", "Series"), ("🎌", "Anime"),
+        ("📚", "Books"), ("🎵", "Music")
+    ]):
+        with col:
+            if st.button(f"{emoji}  {label}", use_container_width=True, key=f"category_{label}"):
+                st.session_state["type_filter"] = label[:-1] if label.endswith("s") else label
+                st.query_params["nav"] = "Discover"
+                st.rerun()
+
+# ---------------- Discover ----------------
+elif page == "Discover":
+    st.markdown('<div class="kicker">EXPLORE THE OMNIREC LIBRARY</div>', unsafe_allow_html=True)
+    st.title("Discover")
+    st.caption("Search titles and genres, filter the catalogue and interact with each card.")
+    query = st.text_input("⌕  Search", key="search_query", placeholder="Try horror, comedy, anime...")
+    all_genres = sorted({g for item in ITEMS for g in genres(item)})
+    f1, f2, f3 = st.columns([1.2, 1, 1])
+    with f1:
+        genre_default = st.session_state.get("genre_filter", "All genres")
+        genre_options = ["All genres"] + all_genres
+        if genre_default not in genre_options:
+            genre_default = "All genres"
+        selected_genre = st.selectbox("Genre", genre_options, index=genre_options.index(genre_default))
+    with f2:
+        type_options = ["All types", "Movie", "Series", "Anime", "Book"]
+        selected_type = st.selectbox("Content type", type_options)
+    with f3:
+        sort_by = st.selectbox("Sort by", ["Recommended", "Title A–Z", "Match score"])
+
+    results = list(available_items)
+    if query:
+        q = query.casefold()
+        results = [x for x in results if q in x["title"].casefold() or q in x.get("genres", "").casefold() or q in x.get("description", "").casefold()]
+    if selected_genre != "All genres":
+        results = [x for x in results if selected_genre in genres(x)]
+    if selected_type != "All types":
+        results = [x for x in results if x.get("kind") == selected_type]
+    if sort_by == "Title A–Z":
+        results.sort(key=lambda x: x["title"].casefold())
+    else:
+        results.sort(key=score, reverse=True)
+
+    st.markdown(f"**{len(results)} results**")
+    if results:
+        cols = st.columns(4)
+        for i, item in enumerate(results):
+            with cols[i % 4]:
+                content_card(item, i, "discover")
+    else:
+        st.info("No matches found. Try a different search or clear a filter.")
+
+# ---------------- Watchlist ----------------
+elif page == "Watchlist":
+    st.title("Your Watchlist")
+    st.caption("Everything you saved for later.")
+    saved = [x for x in ITEMS if x["title"] in st.session_state.watchlist]
+    if not saved:
+        st.info("Your watchlist is empty. Open Discover and save something you like.")
+    else:
+        cols = st.columns(4)
+        for i, item in enumerate(saved):
+            with cols[i % 4]:
+                content_card(item, i, "watchlist")
+
+# ---------------- Playlists ----------------
+elif page == "Playlists":
+    st.title("Your Playlists")
+    st.caption("Create collections around a mood, genre or watch plan.")
+    with st.form("create_playlist", clear_on_submit=True):
+        playlist_name = st.text_input("Playlist name", placeholder="e.g. Weekend horror marathon")
+        create = st.form_submit_button("＋ Create playlist")
+    if create:
+        if playlist_name.strip():
+            st.session_state.playlists.setdefault(playlist_name.strip(), [])
+            st.success("Playlist created.")
+            st.rerun()
+        else:
+            st.warning("Enter a playlist name first.")
+    for name, titles in list(st.session_state.playlists.items()):
+        with st.expander(f"▣ {name} · {len(titles)} items", expanded=True):
+            if not titles:
+                st.caption("No items yet. Add content from a card's Quick view.")
+            for title in list(titles):
+                left, right = st.columns([4, 1])
+                left.write(title)
+                if right.button("Remove", key=f"remove_{name}_{title}"):
+                    st.session_state.playlists[name].remove(title)
+                    st.rerun()
+
+# ---------------- Activity ----------------
+elif page == "My Activity":
+    st.title("Your Activity")
+    st.caption("A live preview of your interactions in this browser session.")
+    a, b, c = st.columns(3)
+    a.metric("Liked", len(st.session_state.liked))
+    b.metric("Disliked", len(st.session_state.disliked))
+    c.metric("Rated", len(st.session_state.ratings))
+    with st.expander("Liked content", expanded=True):
+        st.write(", ".join(sorted(st.session_state.liked)) or "Nothing liked yet.")
+    with st.expander("Disliked content"):
+        st.write(", ".join(sorted(st.session_state.disliked)) or "Nothing disliked.")
+    with st.expander("Ratings"):
+        if st.session_state.ratings:
+            for title, value in st.session_state.ratings.items():
+                st.write(f"★ {value}/5 — {title}")
+        else:
+            st.write("No ratings yet.")
+    st.warning("These interactions are currently session-based. Persistent accounts and MongoDB saving are a later integration step.")
+
+st.divider()
+st.markdown(
+    "<div style='text-align:center;color:#77869d;font-size:11px;letter-spacing:.08em'>"
+    "OMNIREC · DISCOVER MORE OF WHAT YOU LOVE · FREE CAMPUS PROJECT"
+    "</div>",
+    unsafe_allow_html=True,
 )
