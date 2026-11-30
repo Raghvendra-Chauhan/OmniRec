@@ -154,12 +154,41 @@ def show_content_details(item):
             st.rerun()
 
     st.markdown("#### Your rating")
-    current_rating = st.session_state.ratings.get(title, 3)
-    rating = st.select_slider("Rate this title", options=[1, 2, 3, 4, 5],
-                              value=current_rating, key=f"dialog_rating_{abs(hash(title))}")
-    if st.button("Save rating", key=f"dialog_save_rating_{abs(hash(title))}"):
+    rating_key = f"rating_draft_{abs(hash(title))}"
+    st.session_state.setdefault(rating_key, st.session_state.ratings.get(title, 3))
+    rating = int(st.session_state[rating_key])
+
+    # Five tap-friendly stars. Streamlit reruns the dialog on button
+    # interaction; avoid st.rerun() here because it closes the dialog.
+    rating_descriptions = {
+        1: "Poor", 2: "Fair", 3: "Good", 4: "Very good", 5: "Excellent"
+    }
+    star_cols = st.columns(5, gap="small")
+    for star_value, star_col in enumerate(star_cols, start=1):
+        with star_col:
+            star_label = "★" if star_value <= rating else "☆"
+            if st.button(
+                star_label,
+                key=f"rating_star_{abs(hash(title))}_{star_value}",
+                type="primary" if star_value <= rating else "secondary",
+                width="stretch",
+                help=f"Rate {star_value} out of 5",
+            ):
+                st.session_state[rating_key] = star_value
+                st.toast(
+                    f"You chose {star_value}/5 — {rating_descriptions[star_value]}",
+                    icon="⭐",
+                )
+            st.caption(f"{star_value} · {rating_descriptions[star_value]}")
+
+    st.markdown(
+        f'<div class="rating-feedback"><span>{rating_descriptions[rating]}</span>'
+        f'<strong>{rating}/5</strong></div>',
+        unsafe_allow_html=True,
+    )
+    if st.button("Save rating", key=f"dialog_save_rating_{abs(hash(title))}", width="stretch"):
         st.session_state.ratings[title] = rating
-        st.success(f"Your rating ({rating}/5) is saved for this session.")
+        st.toast(f"Your rating: {rating}/5 saved!", icon="⭐")
 
     playlist_names = list(st.session_state.playlists.keys())
     if playlist_names:
@@ -550,6 +579,32 @@ footer { visibility:hidden !important; }
 [data-testid="stDialog"] li[role="option"][aria-selected="true"] {
     background: #263b60 !important;
     color: #ffffff !important;
+}
+
+
+/* Refined 5-star rating control */
+.rating-feedback {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 5px 2px 12px;
+    color: #aab9d4;
+    font-size: 13px;
+}
+.rating-feedback strong {
+    color: #dce7ff;
+    font-size: 14px;
+    letter-spacing: .04em;
+}
+[data-testid="stDialog"] [data-testid="stHorizontalBlock"] button {
+    min-height: 43px;
+    font-size: 25px !important;
+    line-height: 1 !important;
+    border-radius: 12px !important;
+    transition: transform .14s ease, border-color .14s ease, background .14s ease;
+}
+[data-testid="stDialog"] [data-testid="stHorizontalBlock"] button:hover {
+    transform: translateY(-2px) scale(1.025);
 }
 
 /* ---------- OmniRec dark-glass content details dialog ---------- */
