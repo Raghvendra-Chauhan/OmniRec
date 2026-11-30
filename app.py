@@ -1,6 +1,7 @@
 import streamlit as st
 import csv
 import html
+import re
 from pathlib import Path
 
 # OmniRec: free, interactive frontend prototype.
@@ -16,6 +17,8 @@ st.set_page_config(
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_FILE = BASE_DIR / "data" / "processed" / "omnirec_multiuser_recommendations.csv"
+POSTER_DIR = BASE_DIR / "assets" / "posters"
+POSTER_DIR.mkdir(parents=True, exist_ok=True)
 
 DEMO_ITEMS = [
     {"movieId":"demo-01","title":"The Conjuring","genres":"Horror|Mystery|Thriller","hybrid_score":0.94,"kind":"Movie","year":"2013","emoji":"👻","description":"A supernatural horror story about a family facing an unexplained presence."},
@@ -95,16 +98,103 @@ def section(title, subtitle=""):
     if subtitle:
         st.markdown(f'<div class="section-sub">{safe(subtitle)}</div>', unsafe_allow_html=True)
 
+@st.dialog("Content details", width="large")
+def show_content_details(item):
+    title = item["title"]
+    poster_file = POSTER_DIR / (re.sub(r"[^a-z0-9]+", "_", title.casefold()).strip("_") + ".jpg")
+    left, right = st.columns([0.9, 1.5], gap="large")
+    with left:
+        if poster_file.exists():
+            st.image(str(poster_file), width="stretch")
+        else:
+            initials = "".join(part[0] for part in title.split()[:2]).upper()
+            st.markdown(
+                f'<div class="poster poster-fallback"><span class="poster-mark">{safe(initials or "OR")}</span>'
+                f'<span class="poster-emoji">{safe(item.get("emoji", "🎬"))}</span>'
+                f'<span class="poster-name">{safe(title)}</span></div>',
+                unsafe_allow_html=True
+            )
+    with right:
+        st.markdown(f"### {safe(title)}")
+        metadata = [item.get("kind", "Movie"), str(item.get("year", "")).strip()]
+        st.caption(" · ".join(x for x in metadata if x))
+        st.markdown("**Genres**")
+        st.write(" · ".join(genres(item)) or "Not specified")
+        st.markdown("**About this title**")
+        st.write(item.get("description") or "A detailed synopsis will be added when catalogue metadata is expanded.")
+        if item.get("source", "").startswith("Illustrative"):
+            st.caption("Illustrative catalogue entry — not a live model recommendation.")
+        else:
+            st.markdown(f"**Hybrid model score:** {score(item):.3f}")
+            st.caption("Score from the current MovieLens hybrid recommendation export.")
+
+    st.divider()
+    liked = title in st.session_state.liked
+    saved = title in st.session_state.watchlist
+    b1, b2, b3 = st.columns(3)
+    with b1:
+        if st.button("♥ Liked" if liked else "♡ Like", key=f"dialog_like_{abs(hash(title))}", width="stretch"):
+            if liked:
+                st.session_state.liked.discard(title)
+            else:
+                st.session_state.liked.add(title)
+                st.session_state.disliked.discard(title)
+            st.rerun()
+    with b2:
+        if st.button("✓ In Watchlist" if saved else "+ Watchlist", key=f"dialog_save_{abs(hash(title))}", width="stretch"):
+            if saved:
+                st.session_state.watchlist.discard(title)
+            else:
+                st.session_state.watchlist.add(title)
+            st.rerun()
+    with b3:
+        if st.button("More like this", key=f"dialog_similar_{abs(hash(title))}", width="stretch"):
+            st.session_state["genre_filter"] = genres(item)[0] if genres(item) else "All genres"
+            st.query_params["nav"] = "Discover"
+            st.rerun()
+
+    st.markdown("#### Your rating")
+    current_rating = st.session_state.ratings.get(title, 3)
+    rating = st.select_slider("Rate this title", options=[1, 2, 3, 4, 5],
+                              value=current_rating, key=f"dialog_rating_{abs(hash(title))}")
+    if st.button("Save rating", key=f"dialog_save_rating_{abs(hash(title))}"):
+        st.session_state.ratings[title] = rating
+        st.success(f"Your rating ({rating}/5) is saved for this session.")
+
+    playlist_names = list(st.session_state.playlists.keys())
+    if playlist_names:
+        selected_playlist = st.selectbox("Add to playlist", playlist_names,
+                                         key=f"dialog_playlist_{abs(hash(title))}")
+        if st.button("Add to playlist", key=f"dialog_add_playlist_{abs(hash(title))}"):
+            if title not in st.session_state.playlists[selected_playlist]:
+                st.session_state.playlists[selected_playlist].append(title)
+            st.success(f"Added to {selected_playlist}.")
+
+    st.caption("Playback links are not shown unless a free or authorized source can be verified.")
+
+
 def content_card(item, index, context="grid"):
     title = item["title"]
     key = f"{context}_{index}_{abs(hash(title)) % 100000}"
     liked = title in st.session_state.liked
     saved = title in st.session_state.watchlist
     with st.container(border=True):
-        st.markdown(
-            f'<div class="poster"><span>{safe(item.get("emoji", "🎬"))}</span></div>',
-            unsafe_allow_html=True
-        )
+        poster_file = POSTER_DIR / (re.sub(r"[^a-z0-9]+", "_", title.casefold()).strip("_") + ".jpg")
+        if poster_file.exists():
+            # Render the image as a native Streamlit element; CSS styles the
+            # actual image node instead of relying on an HTML wrapper spanning
+            # multiple Streamlit blocks.
+            st.image(str(poster_file), width="stretch")
+        else:
+            initials = "".join(part[0] for part in title.split()[:2]).upper()
+            st.markdown(
+                f'<div class="poster poster-fallback">'
+                f'<span class="poster-mark">{safe(initials or "OR")}</span>'
+                f'<span class="poster-emoji">{safe(item.get("emoji", "🎬"))}</span>'
+                f'<span class="poster-name">{safe(title)}</span>'
+                f'</div>',
+                unsafe_allow_html=True
+            )
         st.markdown(f'<div class="card-title">{safe(title)}</div>', unsafe_allow_html=True)
         st.markdown(
             f'<div class="muted">{safe(item.get("kind", "Movie"))}'
@@ -119,7 +209,7 @@ def content_card(item, index, context="grid"):
 
         left, right = st.columns(2)
         with left:
-            if st.button("♥ Liked" if liked else "♡ Like", key=f"like_{key}", use_container_width=True):
+            if st.button("♥ Liked" if liked else "♡ Like", key=f"like_{key}", width="stretch"):
                 if liked:
                     st.session_state.liked.discard(title)
                 else:
@@ -127,45 +217,15 @@ def content_card(item, index, context="grid"):
                     st.session_state.disliked.discard(title)
                 st.rerun()
         with right:
-            if st.button("✓ Saved" if saved else "+ Save", key=f"save_{key}", use_container_width=True):
+            if st.button("✓ Saved" if saved else "+ Save", key=f"save_{key}", width="stretch"):
                 if saved:
                     st.session_state.watchlist.discard(title)
                 else:
                     st.session_state.watchlist.add(title)
                 st.rerun()
 
-        with st.expander("Quick view & actions"):
-            st.write(item.get("description", "Details will be added with the content catalogue."))
-            st.caption("Genres: " + (", ".join(genres(item)) or "Not specified"))
-            current_rating = st.session_state.ratings.get(title, 3)
-            rating = st.select_slider(
-                "Your rating", options=[1, 2, 3, 4, 5],
-                value=current_rating, key=f"rating_{key}"
-            )
-            if st.button("Save rating", key=f"save_rating_{key}"):
-                st.session_state.ratings[title] = rating
-                st.success(f"Rating saved for this session: {rating}/5")
-
-            playlist_names = list(st.session_state.playlists.keys())
-            chosen_playlist = st.selectbox("Add to playlist", playlist_names, key=f"choose_playlist_{key}")
-            if st.button("Add to playlist", key=f"add_playlist_{key}"):
-                if title not in st.session_state.playlists[chosen_playlist]:
-                    st.session_state.playlists[chosen_playlist].append(title)
-                st.success(f"Added to {chosen_playlist}")
-
-            c1, c2 = st.columns(2)
-            with c1:
-                if st.button("More like this", key=f"similar_{key}"):
-                    first_genre = genres(item)[0] if genres(item) else "All genres"
-                    st.session_state["genre_filter"] = first_genre
-                    st.query_params["nav"] = "Discover"
-                    st.rerun()
-            with c2:
-                if st.button("Dislike", key=f"dislike_{key}"):
-                    st.session_state.disliked.add(title)
-                    st.session_state.liked.discard(title)
-                    st.rerun()
-            st.caption("Playback links will be added only for verified, free or authorized sources.")
+        if st.button("View details  ↗", key=f"details_{key}", width="stretch"):
+            show_content_details(item)
 
 # ---------------- CSS ----------------
 st.markdown("""
@@ -345,6 +405,52 @@ div[data-testid="stVerticalBlockBorderWrapper"]:hover {
     filter: drop-shadow(0 9px 13px rgba(0,0,0,.35));
     transform: translateY(5px);
 }
+/* Style Streamlit's native image node directly.
+   The fixed portrait frame prevents broken/letterboxed poster blocks. */
+div[data-testid="stVerticalBlockBorderWrapper"] [data-testid="stImage"] {
+    height: 245px;
+    width: 100%;
+    overflow: hidden;
+    border-radius: 14px;
+    margin-bottom: 14px;
+    border: 1px solid rgba(255,255,255,.13);
+    background: linear-gradient(145deg,#263b62,#171e35 65%,#3b285c);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 8px 20px rgba(0,0,0,.22);
+}
+div[data-testid="stVerticalBlockBorderWrapper"] [data-testid="stImage"] img {
+    display: block;
+    width: 100%;
+    height: 245px;
+    object-fit: cover;
+    object-position: center 20%;
+    border-radius: 13px;
+}
+.poster-fallback {
+    height: 245px;
+    flex-direction: column;
+    gap: 8px;
+    text-align: center;
+    padding: 18px;
+}
+.poster-fallback .poster-mark {
+    color: rgba(238,244,255,.92);
+    font-size: 58px;
+    font-weight: 900;
+    letter-spacing: -.08em;
+    filter: drop-shadow(0 10px 18px rgba(0,0,0,.4));
+}
+.poster-fallback .poster-emoji {
+    font-size: 24px;
+    opacity: .9;
+}
+.poster-fallback .poster-name {
+    color: rgba(231,238,255,.78);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: .13em;
+    text-transform: uppercase;
+    max-width: 90%;
+}
 .card-title { color:#f5f7fc; font-size:16px; font-weight:800; min-height:40px; line-height:1.3; letter-spacing:-.02em; }
 .muted { color:#9aa8bd; font-size:11px; }
 .match { color:#c1ccff; font-size:12px; font-weight:800; padding:7px 9px; margin:7px 0 3px; border:1px solid rgba(139,157,255,.16); border-radius:9px; background:rgba(103,122,220,.08); display:inline-block; }
@@ -412,6 +518,109 @@ footer { visibility:hidden !important; }
     .topbar-nav { justify-content: flex-start; flex-wrap: wrap; gap: 12px 20px; }
     .topbar-stats { display: none; }
 }
+
+
+/* Dialog dropdown: force dark styling on BaseWeb's nested control layers */
+[data-testid="stDialog"] [data-testid="stSelectbox"] [data-baseweb="select"],
+[data-testid="stDialog"] [data-testid="stSelectbox"] [data-baseweb="select"] > div,
+[data-testid="stDialog"] [data-testid="stSelectbox"] [role="combobox"] {
+    background: #111d32 !important;
+    color: #edf3ff !important;
+    border: 1px solid rgba(145,169,225,.30) !important;
+    border-radius: 10px !important;
+}
+[data-testid="stDialog"] [data-testid="stSelectbox"] [data-baseweb="select"] span,
+[data-testid="stDialog"] [data-testid="stSelectbox"] [data-baseweb="select"] input,
+[data-testid="stDialog"] [data-testid="stSelectbox"] [data-baseweb="select"] svg {
+    color: #edf3ff !important;
+    fill: #b9c9e8 !important;
+}
+[data-testid="stDialog"] [data-baseweb="popover"],
+[data-testid="stDialog"] [data-baseweb="popover"] > div,
+[data-testid="stDialog"] ul[role="listbox"] {
+    background: #111d32 !important;
+    border: 1px solid rgba(145,169,225,.25) !important;
+    border-radius: 10px !important;
+}
+[data-testid="stDialog"] li[role="option"] {
+    background: #111d32 !important;
+    color: #eaf0ff !important;
+}
+[data-testid="stDialog"] li[role="option"]:hover,
+[data-testid="stDialog"] li[role="option"][aria-selected="true"] {
+    background: #263b60 !important;
+    color: #ffffff !important;
+}
+
+/* ---------- OmniRec dark-glass content details dialog ---------- */
+[data-testid="stDialog"] > div,
+div[role="dialog"] {
+    background: linear-gradient(145deg, #111b30 0%, #0c1425 58%, #11182c 100%) !important;
+    color: #eef3ff !important;
+    border: 1px solid rgba(145, 169, 225, .28) !important;
+    border-radius: 22px !important;
+    box-shadow: 0 28px 90px rgba(0, 0, 0, .58) !important;
+}
+[data-testid="stDialog"] [data-testid="stDialogHeader"],
+[data-testid="stDialog"] [data-testid="stDialogContent"] {
+    background: transparent !important;
+    color: #eef3ff !important;
+}
+[data-testid="stDialog"] [data-testid="stDialogHeader"] {
+    border-bottom: 1px solid rgba(145, 169, 225, .16) !important;
+}
+[data-testid="stDialog"] h1,
+[data-testid="stDialog"] h2,
+[data-testid="stDialog"] h3,
+[data-testid="stDialog"] p,
+[data-testid="stDialog"] label,
+[data-testid="stDialog"] span,
+[data-testid="stDialog"] [data-testid="stMarkdownContainer"],
+[data-testid="stDialog"] [data-testid="stCaptionContainer"] {
+    color: #e8efff !important;
+}
+[data-testid="stDialog"] [data-testid="stCaptionContainer"] {
+    color: #9eacc8 !important;
+}
+[data-testid="stDialog"] hr {
+    border-color: rgba(145, 169, 225, .2) !important;
+}
+[data-testid="stDialog"] button {
+    color: #eaf0ff !important;
+}
+[data-testid="stDialog"] button[kind="secondary"],
+[data-testid="stDialog"] button[kind="primary"] {
+    background: linear-gradient(135deg, #1b2942, #202d4b) !important;
+    border: 1px solid rgba(145, 169, 225, .25) !important;
+    border-radius: 11px !important;
+}
+[data-testid="stDialog"] button:hover {
+    border-color: rgba(119, 174, 255, .72) !important;
+    color: #ffffff !important;
+}
+[data-testid="stDialog"] [data-baseweb="select"] > div,
+[data-testid="stDialog"] [data-baseweb="input"] > div {
+    background: #111d32 !important;
+    color: #edf3ff !important;
+    border-color: rgba(145, 169, 225, .28) !important;
+}
+[data-testid="stDialog"] input,
+[data-testid="stDialog"] [data-baseweb="select"] *,
+[data-testid="stDialog"] [data-baseweb="input"] * {
+    color: #edf3ff !important;
+}
+[data-testid="stDialog"] [data-testid="stSlider"] [role="slider"] {
+    background: #83b8ff !important;
+    border-color: #83b8ff !important;
+}
+[data-testid="stDialog"] [data-testid="stSlider"] [data-testid="stTickBar"] {
+    background: rgba(145, 169, 225, .25) !important;
+}
+[data-testid="stDialog"] [data-testid="stImage"] img {
+    border-radius: 14px !important;
+    border: 1px solid rgba(145, 169, 225, .2) !important;
+}
+
 </style>
 """, unsafe_allow_html=True)
 
@@ -478,7 +687,7 @@ if page == "Home":
         ("📚", "Books"), ("🎵", "Music")
     ]):
         with col:
-            if st.button(f"{emoji}  {label}", use_container_width=True, key=f"category_{label}"):
+            if st.button(f"{emoji}  {label}", width="stretch", key=f"category_{label}"):
                 st.session_state["type_filter"] = label[:-1] if label.endswith("s") else label
                 st.query_params["nav"] = "Discover"
                 st.rerun()
