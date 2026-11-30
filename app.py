@@ -287,17 +287,124 @@ p, label { color: #b7c2d4; }
 .pill { display:inline-block; border:1px solid rgba(150,166,255,.25); background:rgba(111,132,255,.12); color:#d1d9ff; border-radius:30px; padding:5px 10px; font-size:10px; font-weight:750; margin:3px 5px 0 0; }
 .section-title { color:#f5f7fc; font-size:22px; font-weight:800; margin:24px 0 4px; }
 .section-sub { color:#93a1b7; font-size:12px; margin-bottom:14px; }
-.poster { height:145px; border-radius:13px; display:flex; align-items:center; justify-content:center; font-size:53px; margin-bottom:12px; background:linear-gradient(145deg,#263b62,#171e35 65%,#3b285c); border:1px solid rgba(255,255,255,.1); }
-.card-title { color:#f5f7fc; font-size:15px; font-weight:800; min-height:38px; line-height:1.3; }
+/* Premium poster-style content cards */
+div[data-testid="stVerticalBlockBorderWrapper"] {
+    background: linear-gradient(160deg, rgba(19,30,50,.96), rgba(12,19,33,.96)) !important;
+    border: 1px solid rgba(143,161,205,.19) !important;
+    border-radius: 18px !important;
+    box-shadow: 0 12px 28px rgba(0,0,0,.16);
+    transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease;
+}
+div[data-testid="stVerticalBlockBorderWrapper"]:hover {
+    border-color: rgba(137,158,255,.42) !important;
+    box-shadow: 0 16px 34px rgba(0,0,0,.24), 0 0 0 1px rgba(137,158,255,.07);
+    transform: translateY(-2px);
+}
+.poster {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    height: 178px;
+    border-radius: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 58px;
+    margin-bottom: 14px;
+    background:
+      radial-gradient(circle at 78% 18%, rgba(132,153,255,.30), transparent 31%),
+      radial-gradient(circle at 18% 88%, rgba(96,210,218,.20), transparent 34%),
+      linear-gradient(145deg,#263b62 0%,#171e35 58%,#392957 100%);
+    border: 1px solid rgba(255,255,255,.12);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.09), 0 8px 20px rgba(0,0,0,.18);
+}
+.poster::before {
+    content: "OMNIREC  /  DISCOVERY";
+    position: absolute;
+    z-index: -1;
+    top: 13px;
+    left: 14px;
+    color: rgba(229,236,255,.58);
+    font-size: 8px;
+    font-weight: 850;
+    letter-spacing: .16em;
+}
+.poster::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    width: 150px;
+    height: 150px;
+    right: -48px;
+    bottom: -88px;
+    border: 1px solid rgba(207,220,255,.20);
+    border-radius: 50%;
+    box-shadow: 0 0 0 18px rgba(207,220,255,.035), 0 0 0 38px rgba(207,220,255,.025);
+}
+.poster span {
+    filter: drop-shadow(0 9px 13px rgba(0,0,0,.35));
+    transform: translateY(5px);
+}
+.card-title { color:#f5f7fc; font-size:16px; font-weight:800; min-height:40px; line-height:1.3; letter-spacing:-.02em; }
 .muted { color:#9aa8bd; font-size:11px; }
-.match { color:#b9c5ff; font-size:12px; font-weight:800; }
-div[data-testid="stButton"] button { border-radius:10px; background:#172238; border:1px solid rgba(148,163,184,.22); color:#f0f4ff; font-weight:650; transition:all .16s ease; }
-div[data-testid="stButton"] button:hover { background:#26395e; border-color:#8296ff; color:white; transform:translateY(-1px); }
-div[data-testid="stTextInput"] input, div[data-testid="stSelectbox"] div[data-baseweb="select"] > div { background:#121c2d; color:#f5f7fb; border-color:#2b3850; border-radius:10px; }
+.match { color:#c1ccff; font-size:12px; font-weight:800; padding:7px 9px; margin:7px 0 3px; border:1px solid rgba(139,157,255,.16); border-radius:9px; background:rgba(103,122,220,.08); display:inline-block; }
+div[data-testid="stButton"] button {
+    border-radius: 10px;
+    background: linear-gradient(135deg, #19263d, #141e31);
+    border: 1px solid rgba(148,163,184,.22);
+    color: #f0f4ff;
+    font-weight: 700;
+    transition: all .16s ease;
+}
+div[data-testid="stButton"] button:hover {
+    background: linear-gradient(135deg, #2a3e68, #202d4b);
+    border-color: #8296ff;
+    color: white;
+    transform: translateY(-1px);
+}
+
+/* Dark glass search field and dropdown controls */
+div[data-testid="stTextInput"] input,
+div[data-testid="stSelectbox"] [data-baseweb="select"] > div {
+    background: #121c2d !important;
+    color: #f5f7fb !important;
+    border: 1px solid #34435f !important;
+    border-radius: 11px !important;
+    min-height: 43px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.035);
+}
+div[data-testid="stSelectbox"] [data-baseweb="select"] span,
+div[data-testid="stSelectbox"] [data-baseweb="select"] input {
+    color: #e8eefb !important;
+}
+div[data-testid="stSelectbox"] [data-baseweb="select"] svg {
+    fill: #aebce0 !important;
+}
+div[data-testid="stSelectbox"] [data-baseweb="select"] > div:hover {
+    border-color: #8195e8 !important;
+}
+div[data-baseweb="popover"] > div,
+ul[role="listbox"] {
+    background: #111b2d !important;
+    border: 1px solid rgba(143,161,205,.24) !important;
+    border-radius: 12px !important;
+    box-shadow: 0 16px 36px rgba(0,0,0,.38) !important;
+}
+li[role="option"] {
+    background: #111b2d !important;
+    color: #dce5f7 !important;
+}
+li[role="option"]:hover,
+li[role="option"][aria-selected="true"] {
+    background: #26385d !important;
+    color: #ffffff !important;
+}
 div[data-testid="stMetric"] { background:#121b2b; border:1px solid rgba(148,163,184,.16); border-radius:14px; padding:14px; }
 [data-testid="stMetricLabel"] { color:#9aa8bd !important; }
 [data-testid="stMetricValue"] { color:#f5f7fc !important; }
 div[data-testid="stExpander"] { background:#101a2a; border:1px solid rgba(148,163,184,.16); border-radius:12px; }
+div[data-testid="stExpander"] summary { background:#101a2a !important; color:#dce5f7 !important; border-radius:12px; }
+div[data-testid="stExpander"] summary:hover { color:#ffffff !important; }
 hr { border-color:rgba(148,163,184,.16); }
 footer { visibility:hidden !important; }
 @media (max-width: 1050px) {
