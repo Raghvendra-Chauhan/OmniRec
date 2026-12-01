@@ -4,6 +4,11 @@ import html
 import re
 from pathlib import Path
 
+try:
+    from database.connection import get_database
+except Exception:
+    get_database = None
+
 # OmniRec: free, interactive frontend prototype.
 # Existing MovieLens recommendation CSV is used when available.
 # UI-only interactions are session-based until MongoDB persistence is integrated.
@@ -81,6 +86,60 @@ for key, default in {
     if key not in st.session_state:
         st.session_state[key] = default
 
+
+# MongoDB persistence: one local demo profile until authentication is added.
+USER_ID = "omnirec_local_demo_user"
+PREFERENCES_COLLECTION = "user_preferences"
+
+@st.cache_resource(show_spinner=False)
+def _get_preferences_collection():
+    if get_database is None:
+        raise RuntimeError("database.connection.get_database could not be imported")
+    return get_database()[PREFERENCES_COLLECTION]
+
+def persist_preferences():
+    payload = {
+        "user_id": USER_ID,
+        "liked": sorted(st.session_state.liked),
+        "disliked": sorted(st.session_state.disliked),
+        "watchlist": sorted(st.session_state.watchlist),
+        "ratings": dict(st.session_state.ratings),
+        "playlists": {name: list(items) for name, items in st.session_state.playlists.items()},
+    }
+    _get_preferences_collection().update_one(
+        {"_id": USER_ID}, {"$set": payload}, upsert=True
+    )
+
+def load_preferences_once():
+    if st.session_state.get("_preferences_loaded"):
+        return
+    st.session_state["_preferences_loaded"] = True
+    try:
+        doc = _get_preferences_collection().find_one({"_id": USER_ID})
+        if doc:
+            st.session_state.liked = set(doc.get("liked", []))
+            st.session_state.disliked = set(doc.get("disliked", []))
+            st.session_state.watchlist = set(doc.get("watchlist", []))
+            st.session_state.ratings = {
+                str(k): int(v) for k, v in doc.get("ratings", {}).items()
+            }
+            playlists = doc.get("playlists", {})
+            if isinstance(playlists, dict):
+                st.session_state.playlists = {
+                    str(name): list(items) for name, items in playlists.items()
+                } or {"Weekend picks": []}
+    except Exception as exc:
+        st.session_state["_mongo_error"] = f"{type(exc).__name__}: {exc}"
+
+load_preferences_once()
+try:
+    _get_preferences_collection().database.command("ping")
+    st.session_state["_mongo_connected"] = True
+    st.session_state.pop("_mongo_error", None)
+except Exception as exc:
+    st.session_state["_mongo_connected"] = False
+    st.session_state["_mongo_error"] = f"{type(exc).__name__}: {exc}"
+
 def safe(value):
     return html.escape(str(value))
 
@@ -139,6 +198,7 @@ def show_content_details(item):
             else:
                 st.session_state.liked.add(title)
                 st.session_state.disliked.discard(title)
+            persist_preferences()
             st.rerun()
     with b2:
         if st.button("✓ In Watchlist" if saved else "+ Watchlist", key=f"dialog_save_{abs(hash(title))}", width="stretch"):
@@ -146,6 +206,7 @@ def show_content_details(item):
                 st.session_state.watchlist.discard(title)
             else:
                 st.session_state.watchlist.add(title)
+            persist_preferences()
             st.rerun()
     with b3:
         if st.button("More like this", key=f"dialog_similar_{abs(hash(title))}", width="stretch"):
@@ -188,7 +249,11 @@ def show_content_details(item):
     )
     if st.button("Save rating", key=f"dialog_save_rating_{abs(hash(title))}", width="stretch"):
         st.session_state.ratings[title] = rating
-        st.toast(f"Your rating: {rating}/5 saved!", icon="⭐")
+        try:
+            persist_preferences()
+            st.toast(f"Your rating: {rating}/5 saved to your profile!", icon="⭐")
+        except Exception as exc:
+            st.toast(f"Session saved; MongoDB error: {type(exc).__name__}", icon="⚠️")
 
     playlist_names = list(st.session_state.playlists.keys())
     if playlist_names:
@@ -197,7 +262,11 @@ def show_content_details(item):
         if st.button("Add to playlist", key=f"dialog_add_playlist_{abs(hash(title))}"):
             if title not in st.session_state.playlists[selected_playlist]:
                 st.session_state.playlists[selected_playlist].append(title)
-            st.success(f"Added to {selected_playlist}.")
+            try:
+                persist_preferences()
+                st.toast(f"Added to {selected_playlist}.", icon="📚")
+            except Exception:
+                st.toast("Added for this session; MongoDB save failed.", icon="⚠️")
 
     st.caption("Playback links are not shown unless a free or authorized source can be verified.")
 
@@ -244,6 +313,7 @@ def content_card(item, index, context="grid"):
                 else:
                     st.session_state.liked.add(title)
                     st.session_state.disliked.discard(title)
+                persist_preferences()
                 st.rerun()
         with right:
             if st.button("✓ Saved" if saved else "+ Save", key=f"save_{key}", width="stretch"):
@@ -251,6 +321,7 @@ def content_card(item, index, context="grid"):
                     st.session_state.watchlist.discard(title)
                 else:
                     st.session_state.watchlist.add(title)
+                persist_preferences()
                 st.rerun()
 
         if st.button("View details  ↗", key=f"details_{key}", width="stretch"):
@@ -708,6 +779,14 @@ st.markdown(
     unsafe_allow_html=True
 )
 
+if st.session_state.get("_mongo_connected"):
+    st.caption("● MongoDB connected · Interactions save automatically")
+else:
+    st.caption("○ MongoDB unavailable · Session-only mode")
+    if st.session_state.get("_mongo_error"):
+        with st.expander("MongoDB connection details"):
+            st.code(st.session_state["_mongo_error"])
+
 available_items = [x for x in ITEMS if x["title"] not in st.session_state.disliked]
 
 # ---------------- Home ----------------
@@ -812,7 +891,11 @@ elif page == "Playlists":
     if create:
         if playlist_name.strip():
             st.session_state.playlists.setdefault(playlist_name.strip(), [])
-            st.success("Playlist created.")
+            try:
+                persist_preferences()
+                st.toast("Playlist created and saved.", icon="📚")
+            except Exception:
+                st.toast("Playlist created for this session only.", icon="⚠️")
             st.rerun()
         else:
             st.warning("Enter a playlist name first.")
@@ -825,6 +908,10 @@ elif page == "Playlists":
                 left.write(title)
                 if right.button("Remove", key=f"remove_{name}_{title}"):
                     st.session_state.playlists[name].remove(title)
+                    try:
+                        persist_preferences()
+                    except Exception:
+                        pass
                     st.rerun()
 
 # ---------------- Activity ----------------
